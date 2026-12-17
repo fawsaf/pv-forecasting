@@ -1,0 +1,10 @@
+schema: spec-driven
+context: |
+  Solar PV expansion forecasting for ENERVIE supply area, NRW, and Germany.
+  Python 3, pandas, statsmodels, pytest.
+  Data: public MaStR solar data (stored locally, never committed to Git).
+rules:
+  proposal:
+    - Write all artifacts in English
+  tasks:
+    - Every task ends with a pytest test
