@@ -1,3 +1,8 @@
+
+
+..
+mkdir -p openspec
+cat << 'EOF' > openspec/config.yaml
 schema: spec-driven
 context: |
   Solar PV expansion forecasting for ENERVIE supply area, NRW, and Germany.
