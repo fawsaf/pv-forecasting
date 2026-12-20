@@ -6,7 +6,8 @@ def mae(y_true: pd.Series, y_pred: pd.Series) -> float:
         raise ValueError("y_true and y_pred cannot be empty")
     if len(y_true) != len(y_pred):
         raise ValueError("y_true and y_pred must have the same length")
-    return float((y_true - y_pred).abs().mean())
+    diff = y_true.to_numpy() - y_pred.to_numpy()
+    return float(pd.Series(diff).abs().mean())
 
 def rmse(y_true: pd.Series, y_pred: pd.Series) -> float:
     """Calculate Root Mean Squared Error (RMSE)."""
@@ -14,7 +15,8 @@ def rmse(y_true: pd.Series, y_pred: pd.Series) -> float:
         raise ValueError("y_true and y_pred cannot be empty")
     if len(y_true) != len(y_pred):
         raise ValueError("y_true and y_pred must have the same length")
-    return float(((y_true - y_pred) ** 2).mean() ** 0.5)
+    diff = y_true.to_numpy() - y_pred.to_numpy()
+    return float((pd.Series(diff) ** 2).mean() ** 0.5)
 
 def train_test_split(series: pd.Series, test_size: int) -> tuple[pd.Series, pd.Series]:
     """Chronologically split a pandas Series into train and test sets."""
