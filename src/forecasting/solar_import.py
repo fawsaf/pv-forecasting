@@ -139,12 +139,59 @@ def consolidate_batches(
     batches: Sequence[LoadedBatch],
     schema_results: Sequence[Mapping[str, Any]],
 ) -> pd.DataFrame:
-    """Consolidate structurally valid batches into one dataset.
+    """Consolidate structurally valid batches into one raw dataset.
 
-    Interface only: actual consolidation/fail-fast behavior is implemented in a
-    later task.
+    This performs in-memory raw consolidation only: it concatenates all supplied
+    batches in order, aligns columns by name (first batch's columns followed by
+    previously unseen columns in input encounter order), resets the output row
+    index, and fills only cells for columns absent from a batch with standard
+    pandas missing values. Every record and source string is preserved unchanged,
+    including repeated identifiers, missing values, and invalid dates or
+    capacities. Unlike later fixed-rule cleaning, no rows are deduplicated or
+    filtered and no values are parsed, stripped, converted, or corrected.
+
+    Structural validation results must match ``batches`` in length, order, and
+    ``source_path``, and every ``valid`` value must be boolean ``True``. All
+    checks run before concatenation; if any fails, an ordinary ``ValueError``
+    listing the invalid source paths and their ``missing_required_columns`` is
+    raised, so consolidation is all-or-nothing and never returns a partial
+    DataFrame. Input DataFrames are not mutated, and no files are written and no
+    validation report is built or required.
     """
-    raise NotImplementedError
+    if len(schema_results) != len(batches):
+        raise ValueError(
+            "schema_results length does not match batches: "
+            f"got {len(schema_results)} results for {len(batches)} batches"
+        )
+
+    for batch, result in zip(batches, schema_results):
+        expected_path = str(batch.source_path)
+        if result["source_path"] != expected_path:
+            raise ValueError(
+                "schema_results source_path does not match supplied batches in order: "
+                f"expected {expected_path!r}, got {result['source_path']!r}"
+            )
+
+    invalid_batches = [
+        (str(result["source_path"]), result.get("missing_required_columns", []))
+        for result in schema_results
+        if result.get("valid") is not True
+    ]
+    if invalid_batches:
+        details = "; ".join(
+            f"{source_path} (missing_required_columns={missing_columns})"
+            for source_path, missing_columns in invalid_batches
+        )
+        raise ValueError(
+            "All batches must pass structural validation before consolidation; "
+            f"invalid batches: {details}"
+        )
+
+    return pd.concat(
+        [batch.dataframe for batch in batches],
+        ignore_index=True,
+        sort=False,
+    )
 
 
 def clean_consolidated_data(
