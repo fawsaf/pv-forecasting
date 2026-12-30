@@ -1,0 +1,184 @@
+"""MaStR solar PV CSV import interfaces and configurable CSV loading.
+
+This module establishes the input/output interface for the
+``add-data-import-validation`` change and implements configurable CSV loading.
+Structural validation, record-level validation, raw consolidation, cleaning,
+reporting, storage, and workflow orchestration are implemented in later tasks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+import pandas as pd
+
+from forecasting.solar_schema import (
+    OBSERVED_CSV_DELIMITER,
+    OBSERVED_CSV_ENCODING,
+    REQUIRED_COLUMNS,
+)
+
+
+@dataclass(frozen=True)
+class LoadedBatch:
+    """A single input batch loaded from disk."""
+
+    source_path: Path
+    dataframe: pd.DataFrame
+
+
+def load_solar_csv_batches(
+    paths: Sequence[str | Path],
+    *,
+    encoding: str = OBSERVED_CSV_ENCODING,
+    delimiter: str = OBSERVED_CSV_DELIMITER,
+) -> list[LoadedBatch]:
+    """Load one or more MaStR CSV batches in the supplied order.
+
+    Reads each explicitly provided CSV file using the configured encoding and
+    delimiter, preserving raw string values without type conversion or
+    missing-value coercion. Missing or inaccessible files and CSV parse/decode
+    errors are raised with the offending path; no file is silently skipped.
+    """
+    if isinstance(paths, (str, Path)) or not isinstance(paths, Sequence):
+        raise TypeError("paths must be a sequence of CSV file paths")
+    if not paths:
+        raise ValueError("at least one CSV file path is required")
+
+    batches: list[LoadedBatch] = []
+    for raw_path in paths:
+        path = Path(raw_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Input CSV file does not exist: {path}")
+        if not path.is_file():
+            raise IsADirectoryError(f"Input CSV path is not a regular file: {path}")
+        try:
+            dataframe = pd.read_csv(
+                path,
+                sep=delimiter,
+                encoding=encoding,
+                dtype=str,
+                keep_default_na=False,
+            )
+        except OSError as exc:
+            raise type(exc)(f"Failed to read CSV file '{path}': {exc}") from exc
+        except (UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            raise ValueError(f"Failed to read CSV file '{path}': {exc}") from exc
+        batches.append(LoadedBatch(source_path=path, dataframe=dataframe))
+    return batches
+
+
+def validate_batch_schema(
+    batch: LoadedBatch,
+    *,
+    required_columns: Sequence[str] = tuple(REQUIRED_COLUMNS),
+) -> dict[str, Any]:
+    """Validate structural/schema properties for one loaded batch.
+
+    Interface only: actual structural validation is implemented in a later task.
+    """
+    raise NotImplementedError
+
+
+def validate_record_quality(batch: LoadedBatch) -> dict[str, Any]:
+    """Validate record-level data quality for one loaded batch.
+
+    Interface only: actual record-level validation is implemented in a later task.
+    """
+    raise NotImplementedError
+
+
+def validate_cross_batch_duplicates(
+    batches: Sequence[LoadedBatch],
+) -> dict[str, Any]:
+    """Detect duplicate non-missing MaStR IDs across loaded batches.
+
+    Interface only: actual cross-batch duplicate detection is implemented in a
+    later task. The implementation will normalize IDs by trimming whitespace for
+    comparison only, preserve source values, and report distinct duplicate IDs,
+    excess duplicate record counts, and all affected occurrences.
+    """
+    raise NotImplementedError
+
+
+def consolidate_batches(
+    batches: Sequence[LoadedBatch],
+    schema_results: Sequence[Mapping[str, Any]],
+) -> pd.DataFrame:
+    """Consolidate structurally valid batches into one dataset.
+
+    Interface only: actual consolidation/fail-fast behavior is implemented in a
+    later task.
+    """
+    raise NotImplementedError
+
+
+def clean_consolidated_data(
+    consolidated: pd.DataFrame,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Clean a raw consolidated dataset using fixed project rules.
+
+    Interface only: actual cleaning is implemented in a later task. The
+    implementation will apply field-removal stages first, then keep the first
+    surviving valid record per stripped non-missing MaStR ID in input order.
+    """
+    raise NotImplementedError
+
+
+def build_validation_report(
+    batches: Sequence[LoadedBatch],
+    schema_results: Sequence[Mapping[str, Any]],
+    record_results: Sequence[Mapping[str, Any]] | None,
+    *,
+    consolidation_status: str,
+    consolidated_record_count: int | None = None,
+    duplicate_result: Mapping[str, Any] | None = None,
+    cleaning_summary: Mapping[str, Any] | None = None,
+    failure_reason: str | None = None,
+    consolidated_output_path: str | Path | None = None,
+    cleaned_output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Build a JSON-serializable validation report.
+
+    Interface only: actual report composition is implemented in a later task.
+    The implementation will validate status-specific inputs and return the
+    fixed report structure for success or structural-failure runs.
+    """
+    raise NotImplementedError
+
+
+def write_validation_outputs(
+    report: Mapping[str, Any],
+    report_path: str | Path,
+    *,
+    consolidated: pd.DataFrame | None = None,
+    cleaned: pd.DataFrame | None = None,
+    consolidated_path: str | Path | None = None,
+    cleaned_path: str | Path | None = None,
+) -> None:
+    """Write validation outputs for a workflow run.
+
+    Interface only: actual output storage is implemented in a later task. The
+    implementation will write raw/cleaned CSVs and JSON report on success, or
+    only the JSON report on structural failure, without writing to data/raw/.
+    """
+    raise NotImplementedError
+
+
+def run_import_workflow(
+    paths: Sequence[str | Path],
+    *,
+    processed_dir: str | Path = Path("data/processed"),
+    report_dir: str | Path = Path("results/reports"),
+) -> dict[str, Any]:
+    """Run the solar CSV import workflow end to end.
+
+    Interface only: actual workflow orchestration is implemented in a later
+    task. The implementation will compose public stage functions in the fixed
+    order, use explicit input-path order for duplicate keep_first priority, and
+    return the report dictionary written for the run.
+    """
+    raise NotImplementedError
