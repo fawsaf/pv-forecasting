@@ -78,9 +78,40 @@ def validate_batch_schema(
 ) -> dict[str, Any]:
     """Validate structural/schema properties for one loaded batch.
 
-    Interface only: actual structural validation is implemented in a later task.
+    Structural validation checks that all required columns are present in the
+    loaded tabular batch. A batch is structurally invalid only when one or more
+    required columns are missing; additional columns and different column
+    ordering are accepted. Missing required columns are reported in
+    ``required_columns`` order, and all additional columns are reported in the
+    batch's original column order.
+
+    The function returns a schema result for the loaded batch and does not
+    mutate the input batch or its DataFrame. It returns a schema-invalid result
+    (``valid`` is ``False``) for missing required columns rather than raising.
+    CSV decode/parse failures are loading errors handled by
+    ``load_solar_csv_batches`` (which raises ``ValueError`` naming the affected
+    file); they are not represented as schema-validation results.
     """
-    raise NotImplementedError
+    columns = list(batch.dataframe.columns)
+    required = list(required_columns)
+    present_columns = set(columns)
+    required_set = set(required)
+
+    missing_required_columns = [
+        column_name for column_name in required if column_name not in present_columns
+    ]
+    additional_columns = [
+        column_name for column_name in columns if column_name not in required_set
+    ]
+
+    return {
+        "source_path": str(batch.source_path),
+        "valid": len(missing_required_columns) == 0,
+        "record_count": len(batch.dataframe),
+        "columns": columns,
+        "missing_required_columns": missing_required_columns,
+        "additional_columns": additional_columns,
+    }
 
 
 def validate_record_quality(batch: LoadedBatch) -> dict[str, Any]:
