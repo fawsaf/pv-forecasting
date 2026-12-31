@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+import math
 from pathlib import Path
+import re
 from typing import Any, Mapping
 
 import pandas as pd
@@ -114,12 +117,157 @@ def validate_batch_schema(
     }
 
 
+def _is_missing(value: Any) -> bool:
+    """Return True if value is null or whitespace-only."""
+    if pd.isna(value):
+        return True
+    if value is None:
+        return True
+    s = str(value)
+    return s.strip() == ""
+
+
+def _parse_date(value: Any) -> datetime.date | None:
+    """Parse date string in strict M/D/YYYY format, returning date or None if invalid/missing."""
+    if _is_missing(value):
+        return None
+    s = str(value).strip()
+    if not re.match(r"^\d{1,2}/\d{1,2}/\d{4}$", s):
+        return None
+    try:
+        return datetime.strptime(s, "%m/%d/%Y").date()
+    except ValueError:
+        return None
+
+
+def _parse_capacity(value: Any) -> float | None:
+    """Parse capacity value: positive number with one decimal comma or point.
+
+    Returns float > 0 if valid, or None if missing/invalid/zero/negative.
+    """
+    if _is_missing(value):
+        return None
+    s = str(value).strip()
+    if not re.match(r"^\d+(?:[.,]\d+)?$", s):
+        return None
+    normalized = s.replace(",", ".")
+    try:
+        val = float(normalized)
+    except ValueError:
+        return None
+    if not math.isfinite(val) or val <= 0:
+        return None
+    return val
+
+
 def validate_record_quality(batch: LoadedBatch) -> dict[str, Any]:
     """Validate record-level data quality for one loaded batch.
 
-    Interface only: actual record-level validation is implemented in a later task.
+    Checks non-duplicate field issues: missing identifiers, missing dates,
+    invalid dates, missing capacities, and invalid capacities.
+    Does not mutate the input batch or DataFrame.
     """
-    raise NotImplementedError
+    df = batch.dataframe
+    source_path_str = str(batch.source_path)
+    record_count = len(df)
+
+    issue_counts = {
+        "missing_identifier": 0,
+        "missing_date": 0,
+        "invalid_date": 0,
+        "missing_capacity": 0,
+        "invalid_capacity": 0,
+    }
+    affected_records: list[dict[str, Any]] = []
+
+    id_col = "MaStR-Nr. der Einheit"
+    date_col = "Inbetriebnahmedatum der Einheit"
+    cap_col = "Nettonennleistung der Einheit"
+
+    for idx in range(record_count):
+        row = df.iloc[idx]
+
+        # 1. Identifier check
+        raw_id = row.get(id_col)
+        missing_id = _is_missing(raw_id)
+        identifier_val = None if missing_id else str(raw_id)
+
+        if missing_id:
+            issue_counts["missing_identifier"] += 1
+            affected_records.append(
+                {
+                    "source_path": source_path_str,
+                    "row_index": idx,
+                    "identifier": None,
+                    "field": id_col,
+                    "reason": "missing_identifier",
+                    "value": None,
+                }
+            )
+
+        # 2. Date check
+        raw_date = row.get(date_col)
+        if _is_missing(raw_date):
+            issue_counts["missing_date"] += 1
+            affected_records.append(
+                {
+                    "source_path": source_path_str,
+                    "row_index": idx,
+                    "identifier": identifier_val,
+                    "field": date_col,
+                    "reason": "missing_date",
+                    "value": None,
+                }
+            )
+        elif _parse_date(raw_date) is None:
+            issue_counts["invalid_date"] += 1
+            affected_records.append(
+                {
+                    "source_path": source_path_str,
+                    "row_index": idx,
+                    "identifier": identifier_val,
+                    "field": date_col,
+                    "reason": "invalid_date",
+                    "value": str(raw_date),
+                }
+            )
+
+        # 3. Capacity check
+        raw_cap = row.get(cap_col)
+        if _is_missing(raw_cap):
+            issue_counts["missing_capacity"] += 1
+            affected_records.append(
+                {
+                    "source_path": source_path_str,
+                    "row_index": idx,
+                    "identifier": identifier_val,
+                    "field": cap_col,
+                    "reason": "missing_capacity",
+                    "value": None,
+                }
+            )
+        elif _parse_capacity(raw_cap) is None:
+            issue_counts["invalid_capacity"] += 1
+            affected_records.append(
+                {
+                    "source_path": source_path_str,
+                    "row_index": idx,
+                    "identifier": identifier_val,
+                    "field": cap_col,
+                    "reason": "invalid_capacity",
+                    "value": str(raw_cap),
+                }
+            )
+
+    valid = all(count == 0 for count in issue_counts.values())
+
+    return {
+        "source_path": source_path_str,
+        "record_count": record_count,
+        "valid": valid,
+        "issue_counts": issue_counts,
+        "affected_records": affected_records,
+    }
 
 
 def validate_cross_batch_duplicates(
@@ -127,12 +275,65 @@ def validate_cross_batch_duplicates(
 ) -> dict[str, Any]:
     """Detect duplicate non-missing MaStR IDs across loaded batches.
 
-    Interface only: actual cross-batch duplicate detection is implemented in a
-    later task. The implementation will normalize IDs by trimming whitespace for
-    comparison only, preserve source values, and report distinct duplicate IDs,
-    excess duplicate record counts, and all affected occurrences.
+    Normalizes IDs by trimming whitespace for comparison only, preserves source values,
+    and reports distinct duplicate IDs, excess duplicate record counts, and all affected occurrences.
     """
-    raise NotImplementedError
+    if isinstance(batches, (str, Path)) or not isinstance(batches, Sequence):
+        raise TypeError("batches must be a sequence of LoadedBatch objects")
+
+    occurrences: list[tuple[str, str, int]] = []
+
+    for batch in batches:
+        source_path_str = str(batch.source_path)
+        df = batch.dataframe
+        id_col = "MaStR-Nr. der Einheit"
+        for idx in range(len(df)):
+            raw_id = df.iloc[idx].get(id_col)
+            if not _is_missing(raw_id):
+                norm_id = str(raw_id).strip()
+                occurrences.append((norm_id, source_path_str, idx))
+
+    from collections import defaultdict
+
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    group_order: list[str] = []
+
+    for norm_id, source_path_str, idx in occurrences:
+        if norm_id not in groups:
+            group_order.append(norm_id)
+        groups[norm_id].append(
+            {
+                "identifier": norm_id,
+                "source_path": source_path_str,
+                "row_index": idx,
+            }
+        )
+
+    duplicate_identifier_count = 0
+    excess_duplicate_record_count = 0
+    affected_records: list[dict[str, Any]] = []
+
+    for norm_id in group_order:
+        group = groups[norm_id]
+        occ_count = len(group)
+        if occ_count > 1:
+            duplicate_identifier_count += 1
+            excess_duplicate_record_count += occ_count - 1
+            for item in group:
+                affected_records.append(
+                    {
+                        "identifier": item["identifier"],
+                        "source_path": item["source_path"],
+                        "row_index": item["row_index"],
+                        "occurrence_count": occ_count,
+                    }
+                )
+
+    return {
+        "duplicate_identifier_count": duplicate_identifier_count,
+        "excess_duplicate_record_count": excess_duplicate_record_count,
+        "affected_records": affected_records,
+    }
 
 
 def consolidate_batches(
