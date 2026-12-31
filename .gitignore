@@ -3,6 +3,9 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 data/raw/
+data/interim/
+data/processed/
+results/reports/
 .env
 
 .DS_Store
